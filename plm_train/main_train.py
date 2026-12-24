@@ -40,6 +40,9 @@ def get_args_parser():
     parser.add_argument('--min_lr', type=float, default=1e-9)
     parser.add_argument('--weight_decay', type=float, default=5e-3)
     parser.add_argument('--warmup_epochs', type=int, default=4)
+    parser.add_argument('--lr_decay_frac', type=float, default=0.9,
+                        help='fraction of total epochs over which the LR decays to min_lr; '
+                             'the LR is held at min_lr for the rest of training')
     parser.add_argument('--accum_iter', type=int, default=1)
 
     # eval params
@@ -103,7 +106,7 @@ def main(args):
 
     ## prepare optimizer
     param_groups = misc.param_groups_weight_decay(model, args.weight_decay)
-    optimizer = optim.AdamW(param_groups, lr=args.lr, weight_decay=args.weight_decay)
+    optimizer = optim.AdamW(param_groups, lr=args.lr, betas=(0.9,0.98),eps=1e-8, weight_decay=args.weight_decay)
     loss_scaler = misc.NativeScalerWithGradNormCount()
 
     misc.load_model(args=args, model_without_ddp=model_without_ddp, optimizer=optimizer, loss_scaler=loss_scaler)
@@ -122,14 +125,18 @@ def main(args):
         print("Sampler_train = %s" % str(sampler_train))
     else:
         sampler_train = torch.utils.data.RandomSampler(ds_train)
-    dl_train = torch.utils.data.DataLoader(ds_train, sampler=sampler_train, batch_size=args.batch_size, collate_fn=collate_fn)
+    dl_train = torch.utils.data.DataLoader(ds_train, sampler=sampler_train,
+                                           batch_size=args.batch_size, collate_fn=collate_fn,
+                                           num_workers=args.num_workers)
     print(f'Training on {len(ds_train)} samples. Testing on {len(ds_test)} samples')
 
     if args.distributed and args.dist_eval:
         sampler_test = torch.utils.data.DistributedSampler(ds_test, num_replicas=num_tasks, rank=global_rank, shuffle=True)
     else:
         sampler_test = torch.utils.data.SequentialSampler(ds_test)
-    dls_test = [torch.utils.data.DataLoader(ds_test, sampler=sampler_test, batch_size=args.batch_size, collate_fn=collate_fn)]
+    dls_test = [torch.utils.data.DataLoader(ds_test, sampler=sampler_test,
+                                            batch_size=args.batch_size, collate_fn=collate_fn,
+                                            num_workers=args.num_workers)]
 
     if args.eval:
         metrics = {}
