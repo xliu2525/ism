@@ -60,12 +60,21 @@ def param_groups_weight_decay(
 
 
 def adjust_learning_rate(optimizer, epoch, args):
-    """Decay the learning rate with half-cycle cosine after warmup"""
+    """Linearly decay the learning rate to min_lr after warmup.
+
+    The decay finishes at `args.lr_decay_frac * args.epochs`; the LR is then
+    held at `args.min_lr` for the remainder of training.
+    """
     if epoch < args.warmup_epochs:
         lr = args.lr * epoch / args.warmup_epochs
     else:
-        lr = args.min_lr + (args.lr - args.min_lr) * 0.5 * \
-            (1. + math.cos(math.pi * (epoch - args.warmup_epochs) / (args.epochs - args.warmup_epochs)))
+        # lr = args.min_lr + (args.lr - args.min_lr) * 0.5 * \
+        #     (1. + math.cos(math.pi * (epoch - args.warmup_epochs) / (args.epochs - args.warmup_epochs)))
+        # Linear decay to min_lr by `lr_decay_frac` of training, then hold at min_lr
+        decay_end = getattr(args, 'lr_decay_frac', 0.9) * args.epochs
+        progress = (epoch - args.warmup_epochs) / (decay_end - args.warmup_epochs)
+        progress = min(progress, 1.)   # clamp: without this lr falls below min_lr, then negative
+        lr = args.min_lr + (args.lr - args.min_lr) * (1. - progress)
     for param_group in optimizer.param_groups:
         if "lr_scale" in param_group:
             param_group["lr"] = lr * param_group["lr_scale"]
