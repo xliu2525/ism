@@ -96,6 +96,7 @@ def evaluate(model, dl, criterion, device, args):
     metric_logger.synchronize_between_processes()
     print("Averaged stats:", metric_logger)
     ret = {f'val_{k}': meter.global_avg for k, meter in metric_logger.meters.items()}
+    ret['val_ppl'] = math.exp(ret['val_loss'])
     if not args.disable_wandb and misc.is_main_process():
         wandb.log(ret)
     return ret
