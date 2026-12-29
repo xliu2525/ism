@@ -28,6 +28,7 @@ def get_args_parser():
     parser.add_argument('--ds_type', type=str, default='sequence_structure_tokens')
     parser.add_argument('--data_path', type=str, default='/path/to/data')
     parser.add_argument('--eval_data_path', type=Path, default=None)
+    parser.add_argument('--eval_ds_type', type=str, default=None)
     parser.add_argument('--num_workers', default=72, type=int)
     parser.add_argument('--crop_len', default=512, type=int)
 
@@ -113,10 +114,14 @@ def main(args):
 
     ## prepare train data
     ds = create_dataset(args)
-    test_indices = list(range(0, len(ds), 100))
-    train_indices = list(set(range(len(ds))) - set(test_indices))
-    ds_train = torch.utils.data.Subset(ds, train_indices)
-    ds_test = create_dataset(args, train=False) if args.eval_data_path else torch.utils.data.Subset(ds, test_indices)
+    if args.eval_data_path:
+        ds_train = ds
+        ds_test = create_dataset(args, train=False)
+    else:
+        test_indices = list(range(0, len(ds), 100))
+        train_indices = sorted(set(range(len(ds))) - set(test_indices))
+        ds_train = torch.utils.data.Subset(ds, train_indices)
+        ds_test = torch.utils.data.Subset(ds, test_indices)
     collate_fn = partial(protein_collate_fn, alphabet=args.alphabet, args=args)
     if args.distributed:
         sampler_train = torch.utils.data.DistributedSampler(
