@@ -133,3 +133,6 @@ dmypy.json
 # Pyre type checker
 .pyre/
 test.ipynb
+test.sh
+test.py
+Log/*
