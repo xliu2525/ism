@@ -1,10 +1,10 @@
 from pathlib import Path
 from Bio import SeqIO
-
 import numpy as np
-
+import pandas as pd
 import torch
 from torch.nn.utils.rnn import pad_sequence
+import random
 
 d = {'CYS': 'C', 'ASP': 'D', 'SER': 'S', 'GLN': 'Q', 'LYS': 'K',
      'ILE': 'I', 'PRO': 'P', 'THR': 'T', 'PHE': 'F', 'ASN': 'N',
@@ -72,6 +72,29 @@ class FastaDataset(torch.utils.data.Dataset):
             'wt_seq': seq,
         }
 
+class DynamicDataset(torch.utils.data.Dataset):
+    def __init__(self,data_path,args):
+        df=pd.read_csv(data_path,sep="\t",header=None,names=["ur50", "ur90", "sequence"])
+        
+        self.clusters=df.groupby("ur50")["sequence"].apply(list).tolist()
+        self.crop_len = args.crop_len
+        
+    def __len__(self):
+        return len(self.clusters)
+    
+    def __getitem__(self,idx):
+        seq=random.choice(self.clusters[idx])
+        L = len(seq)
+        
+        # random crop
+        if L > self.crop_len and self.crop_len > 0:
+            start_idx = np.random.randint(0, L-self.crop_len)
+            seq = seq[start_idx:start_idx+self.crop_len]
+            L = len(seq)
+
+        return {
+            'wt_seq': seq,
+        }
 
 class SequenceStructureTokensDataset(torch.utils.data.Dataset):
     def __init__(self, data_path, args):
@@ -133,10 +156,13 @@ class SequenceStructureTokensDataset(torch.utils.data.Dataset):
 
 def create_dataset(args, train=True) -> torch.utils.data.Dataset:
     fp = args.data_path if train else args.eval_data_path
-    if 'sequence_structure_tokens' in args.ds_type:
+    ds_type = args.ds_type if train else args.eval_ds_type
+    if 'sequence_structure_tokens' in ds_type:
         ds = SequenceStructureTokensDataset(fp, args)
-    elif args.ds_type == 'fasta':
+    elif ds_type == 'fasta':
         ds = FastaDataset(fp, args)
+    elif ds_type == "tsv":
+        ds = DynamicDataset(fp, args)
     else:
-        raise ValueError(f'Unknown dataset type: {args.ds_type}')
+        raise ValueError(f'Unknown dataset type: {ds_type}')
     return ds
