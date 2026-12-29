@@ -24,6 +24,7 @@ def train_one_epoch(model: torch.nn.Module,
     print_freq = 10
 
     accum_iter = args.accum_iter
+    accum_loss=0
 
     for batch_idx, batch in enumerate(metric_logger.log_every(dl, print_freq, header)):
         fps = batch.pop('fp', [])
@@ -40,29 +41,34 @@ def train_one_epoch(model: torch.nn.Module,
         with torch.amp.autocast('cuda'):
             pred = model(batch['tokens'], batch)
             loss, metrics = criterion(pred, batch, args)
+        loss_val=loss.item()
 
         if not math.isfinite(loss.item()):
             print("Loss is {}, stopping training".format(loss.item()))
             sys.exit(1)
 
+        accum_loss += loss_val
+        
         ## backward
         loss /= accum_iter
         loss_scaler(loss, optimizer, parameters=model.parameters(),
             clip_grad=5, update_grad=(batch_idx + 1) % accum_iter == 0)
-        if (batch_idx + 1) % accum_iter == 0:
-            optimizer.zero_grad()
-
+        
         ## logging
         lr = optimizer.param_groups[0]["lr"]
         metric_logger.update(lr=lr)
-        metric_logger.update(loss=loss.item())
-        metric_logger.update(**metrics)
-        if not args.disable_wandb and misc.is_main_process():
-            wandb.log({
-                'train_loss': loss.item(),
-                'lr': lr,
-                **metrics,
-            })
+        
+        if (batch_idx + 1) % accum_iter == 0:
+            optimizer.zero_grad()
+            metric_logger.update(loss=accum_loss/accum_iter)
+            metric_logger.update(**metrics)
+            if not args.disable_wandb and misc.is_main_process():
+                wandb.log({
+                    'train_loss': accum_loss/accum_iter,
+                    'lr': lr,
+                    **metrics,
+                })
+            accum_loss=0 
 
     ## gather the stats from all processes
     metric_logger.synchronize_between_processes()
