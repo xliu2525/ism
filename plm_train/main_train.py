@@ -1,5 +1,6 @@
 import os
 import argparse
+import random
 import datetime
 import time
 import wandb
@@ -75,7 +76,16 @@ def get_args_parser():
     return parser
 
 def main(args):
-    misc.init_distributed_mode(args)
+    try:
+        misc.init_distributed_mode(args)
+        _run(args)
+    finally:
+        # Stop NCCL workers before Python tears down the CUDA runtime.
+        if torch.distributed.is_initialized():
+            torch.distributed.destroy_process_group()
+
+
+def _run(args):
     if not args.disable_wandb and misc.is_main_process():
         run_name = args.output_dir.name
         wandb.init(project='plm', name=run_name, config=args, dir=args.output_dir, group=args.wandb_group)
@@ -86,6 +96,7 @@ def main(args):
     seed = args.seed + misc.get_rank()
     torch.manual_seed(seed)
     np.random.seed(seed)
+    random.seed(seed)
 
     ## prepare model
     model = PLM(args)
@@ -149,7 +160,7 @@ def main(args):
             metrics.update(evaluate(model, dl_test, loss_func, device, args))
         if not args.disable_wandb and misc.is_main_process():
             wandb.finish()
-        exit()
+        return
 
     print(f"Start training for {args.epochs} epochs, saving to {args.output_dir}")
     start_time = time.time()

@@ -1,3 +1,7 @@
+import csv
+import gzip
+from bisect import bisect_right
+from itertools import accumulate
 from pathlib import Path
 from Bio import SeqIO
 import numpy as np
@@ -96,6 +100,62 @@ class DynamicDataset(torch.utils.data.Dataset):
             'wt_seq': seq,
         }
 
+class ShardedDynamicDataset(torch.utils.data.Dataset):
+    """One item per UniRef50 cluster. Cache one decompressed shard per worker."""
+
+    def __init__(self, data_path, args):
+        root = Path(data_path)
+        if not (root / "_SUCCESS").is_file():
+            raise ValueError(f"Sharding incomplete: missing {root / '_SUCCESS'}")
+
+        self.crop_len = args.crop_len
+        self.shards = []
+        self.sizes = []
+        with (root / "manifest.tsv").open() as manifest:
+            for row in csv.DictReader(manifest, delimiter="\t"):
+                path = root / row["file"]
+                count = int(row["clusters"])
+                if count <= 0 or not path.is_file():
+                    raise ValueError(f"Invalid shard: {path} ({count} clusters)")
+                self.shards.append(path)
+                self.sizes.append(count)
+
+        self.offsets = list(accumulate(self.sizes, initial=0))
+        if not len(self) or len(set(self.shards)) != len(self.shards):
+            raise ValueError(f"Empty manifest or duplicate shards in {root}")
+        self.current_shard = None
+        self.clusters = []
+
+    def __len__(self):
+        return self.offsets[-1]
+
+    def load_shard(self, shard):
+        self.current_shard = None
+        self.clusters = []
+        with gzip.open(self.shards[shard], "rb") as source:
+            self.clusters = source.readlines()
+        if len(self.clusters) != self.sizes[shard]:
+            raise ValueError(f"Unexpected cluster count in {self.shards[shard]}")
+        self.current_shard = shard
+
+    def __getitem__(self, idx):
+        if not 0 <= idx < len(self):
+            raise IndexError(idx)
+        shard = bisect_right(self.offsets, idx) - 1
+        if shard != self.current_shard:
+            self.load_shard(shard)
+
+        line = self.clusters[idx - self.offsets[shard]]
+        sequences = line.rstrip(b"\r\n").split(b"\t")[1:]
+        if not sequences:
+            raise ValueError(f"Missing sequences at cluster index {idx}")
+        seq = random.choice(sequences)
+        if 0 < self.crop_len < len(seq):
+            start = random.randint(0, len(seq) - self.crop_len)
+            seq = seq[start:start + self.crop_len]
+        return {"wt_seq": seq.decode("ascii")}
+
+
 class SequenceStructureTokensDataset(torch.utils.data.Dataset):
     def __init__(self, data_path, args):
         data_path = Path(data_path)
@@ -162,7 +222,10 @@ def create_dataset(args, train=True) -> torch.utils.data.Dataset:
     elif ds_type == 'fasta':
         ds = FastaDataset(fp, args)
     elif ds_type == "tsv":
-        ds = DynamicDataset(fp, args)
+        if Path(fp).is_dir():
+            ds = ShardedDynamicDataset(fp, args)
+        else:
+            ds = DynamicDataset(fp, args)
     else:
         raise ValueError(f'Unknown dataset type: {ds_type}')
     return ds
