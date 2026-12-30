@@ -1,5 +1,6 @@
 import math
 import sys
+from contextlib import nullcontext
 
 import torch
 
@@ -37,28 +38,31 @@ def train_one_epoch(model: torch.nn.Module,
         for k in batch:
             batch[k] = batch[k].to(device, non_blocking=True)
 
-        ## forward
-        with torch.amp.autocast('cuda'):
-            pred = model(batch['tokens'], batch)
-            loss, metrics = criterion(pred, batch, args)
-        loss_val=loss.item()
+        update_grad = (batch_idx + 1) % accum_iter == 0
+        # DDP must see both forward and backward inside no_sync().
+        with model.no_sync() if args.distributed and not update_grad else nullcontext():
+            ## forward
+            with torch.amp.autocast('cuda'):
+                pred = model(batch['tokens'], batch)
+                loss, metrics = criterion(pred, batch, args)
+            loss_val=loss.item()
 
-        if not math.isfinite(loss.item()):
-            print("Loss is {}, stopping training".format(loss.item()))
-            sys.exit(1)
+            if not math.isfinite(loss.item()):
+                print("Loss is {}, stopping training".format(loss.item()))
+                sys.exit(1)
 
-        accum_loss += loss_val
-        
-        ## backward
-        loss /= accum_iter
-        loss_scaler(loss, optimizer, parameters=model.parameters(),
-            clip_grad=5, update_grad=(batch_idx + 1) % accum_iter == 0)
-        
+            accum_loss += loss_val
+
+            ## backward
+            loss /= accum_iter
+            loss_scaler(loss, optimizer, parameters=model.parameters(),
+                clip_grad=5, update_grad=update_grad)
+
         ## logging
         lr = optimizer.param_groups[0]["lr"]
         metric_logger.update(lr=lr)
         
-        if (batch_idx + 1) % accum_iter == 0:
+        if update_grad:
             optimizer.zero_grad()
             metric_logger.update(loss=accum_loss/accum_iter)
             metric_logger.update(**metrics)
