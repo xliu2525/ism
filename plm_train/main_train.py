@@ -23,6 +23,8 @@ def get_args_parser():
 
     # model params
     parser.add_argument('--backbone', default='esm2_t33_650M_UR50D')
+    parser.add_argument('--from_scratch', action='store_true',
+                        help='Initialize ESM2 with random weights instead of pretrained weights')
     parser.add_argument('--freeze_at', default=0, type=int, help='freeze backbone up to layer X')
 
     # data params
